@@ -121,11 +121,15 @@ progress::-webkit-progress-value{background:#7c976a;border-radius:10px}
 progress::-moz-progress-bar{background:#7c976a}
 .summary:last-child progress::-webkit-progress-value{background:#d5ae59}
 .week-controls{display:flex;gap:10px;justify-content:center;align-items:center;padding:8px}
-.week-scroll{overflow:auto;max-height:620px}
-.week-grid{display:grid;min-width:860px}
+.week-scroll{--calendar-clock-width:53px;container-type:inline-size;overflow:auto;max-height:620px;scroll-padding-inline-start:var(--calendar-clock-width);scroll-snap-type:x proximity;scroll-behavior:smooth}
+.week-grid{--calendar-day-width:max(115px,calc((var(--calendar-visible-width,100cqw) - var(--calendar-clock-width))/7));display:grid;inline-size:max(100%,calc(var(--calendar-clock-width) + var(--calendar-days) * var(--calendar-day-width)));grid-template-columns:var(--calendar-clock-width) repeat(var(--calendar-days),minmax(var(--calendar-day-width),1fr))}
+.week-date-head{scroll-snap-align:start}
+.week-head.week-time-head{left:0;z-index:4}
+@media(prefers-reduced-motion:reduce){.week-scroll{scroll-behavior:auto}}
 .week-head{border:0;border-top:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 3px;text-align:center;background:#f8f7ee;position:sticky;top:0;z-index:2}
 .week-head.chosen{background:#f4e3b5}
 .week-clock,.week-column{position:relative;border-right:1px solid var(--line);background:repeating-linear-gradient(0deg,transparent 0 53px,#eae7df 53px 54px)}
+.week-clock{position:sticky;left:0;z-index:3;background-color:var(--card)}
 .week-clock span{position:absolute;width:100%;text-align:center;color:var(--muted);font-size:10px;padding-top:3px}
 .week-column.chosen{background-color:#fbf9ed}
 .week-item{position:absolute;overflow:hidden;border:1px solid color-mix(in srgb,var(--accent) 28%,white);border-left:3px solid var(--accent);background:var(--tone);border-radius:5px;text-align:left;line-height:1.25;padding:2px 4px;color:var(--ink);font-size:11px}

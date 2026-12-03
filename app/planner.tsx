@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { CSSProperties, FormEvent, ReactNode } from "react";
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronLeft, ChevronRight,
   ClipboardList, Clock3, Compass, Footprints, Globe2, Hotel, Map, MapPin, Pencil,
@@ -23,7 +23,7 @@ import { DayScale, LegFields, TravelLegs, durationLabel } from "./itinerary-deta
 
 const nav = [
   {id:"timeline",title:"行程時間軸",icon:CalendarDays},
-  {id:"week",title:"週曆",icon:Clock3},
+  {id:"week",title:"旅程行事曆",icon:Clock3},
   {id:"map",title:"地圖",icon:Map},
   {id:"check",title:"Checklist",icon:ClipboardList},
   {id:"budget",title:"預算與分帳",icon:Wallet},
@@ -117,32 +117,84 @@ function RouteMap({day,items,large=false,preview,onEdit}:{day:string;items:Activ
   </section>;
 }
 
-function Week({days,items,selected,canEdit,onSelect,onEdit,onAdd,onPreview,previewId}:{days:string[];items:Activity[];selected:string;canEdit:boolean;onSelect:(d:string)=>void;onEdit:(x:Activity)=>void;onAdd:(d:string)=>void;onPreview?:(x:Activity)=>void;previewId?:string}) {
-  const visible = items.filter(x=>days.includes(x.date));
-  const firstHour = Math.min(8,...visible.map(x=>Math.floor(mins(x.time)/60)));
-  const lastHour = Math.max(19,...visible.map(x=>Math.ceil(mins(x.end)/60)));
+function TripCalendar({days,items,selected,canEdit,onSelect,onEdit,onAdd,onPreview,previewId}:{days:string[];items:Activity[];selected:string;canEdit:boolean;onSelect:(d:string)=>void;onEdit:(x:Activity)=>void;onAdd:(d:string)=>void;onPreview?:(x:Activity)=>void;previewId?:string}) {
+  const calendarId = useId();
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const timeHead = useRef<HTMLDivElement>(null);
+  const firstDay = useRef<HTMLButtonElement>(null);
+  const [scrollEdges, setScrollEdges] = useState({atStart:true,atEnd:true});
+  const firstDate = days[0];
+  const lastDate = days[days.length-1];
+
+  useEffect(()=>{
+    const area = scrollArea.current;
+    const columns = grid.current;
+    if (!area || !columns) return;
+    const update = ()=>{
+      const atStart = area.scrollLeft < 1;
+      const atEnd = area.scrollWidth-area.clientWidth-area.scrollLeft < 1;
+      setScrollEdges(previous=>previous.atStart===atStart&&previous.atEnd===atEnd?previous:{atStart,atEnd});
+    };
+    const resize = new ResizeObserver(()=>{
+      const width = area.clientWidth+"px";
+      if (columns.style.getPropertyValue("--calendar-visible-width")!==width) {
+        columns.style.setProperty("--calendar-visible-width",width);
+      }
+      update();
+    });
+    resize.observe(area);
+    resize.observe(columns);
+    area.addEventListener("scroll",update,{passive:true});
+    update();
+    return ()=>{
+      area.removeEventListener("scroll",update);
+      resize.disconnect();
+    };
+  },[]);
+
+  function moveCalendar(direction: -1|1) {
+    const area = scrollArea.current;
+    const dayWidth = firstDay.current?.offsetWidth;
+    if (!area || !dayWidth || !timeHead.current) return;
+    const visibleDays = Math.max(1,Math.floor((area.clientWidth-timeHead.current.offsetWidth+1)/dayWidth));
+    area.scrollBy({left:direction*visibleDays*dayWidth});
+  }
+
+  const firstHour = Math.min(8,...items.map(x=>Math.floor(mins(x.time)/60)));
+  const lastHour = Math.max(19,...items.map(x=>Math.ceil(mins(x.end)/60)));
   const height = (lastHour-firstHour)*54;
-  return <div className="week-scroll"><div className="week-grid" style={{gridTemplateColumns:"53px repeat(7,minmax(115px,1fr))"}}>
-    <div className="week-head">時間</div>{days.map(d=><button key={d} className={"week-head"+(selected===d?" chosen":"")} onClick={()=>onSelect(d)}>週{weekDay(d)===0?"日":weekDays[weekDay(d)]} <strong>{fmtDay(d)}</strong></button>)}
-    <div className="week-clock" style={{height}}>{Array.from({length:lastHour-firstHour},(_,i)=><span key={i} style={{top:i*54}}>{String(i+firstHour).padStart(2,"0")}:00</span>)}</div>
-    {days.map(d=>{
-      const list=ordered(visible.filter(x=>x.date===d));
-      const lanes: string[]=[];
-      const grouped=list.map(x=>{
-        let lane=lanes.findIndex(end=>end<=x.time);
-        if(lane<0)lane=lanes.length;
-        lanes[lane]=x.end;
-        return {x,lane};
-      });
-      return <div key={d} className={"week-column"+(selected===d?" chosen":"")} style={{height}}>
-        {grouped.map(({x,lane})=>{
-          const width=100/lanes.length;
-          return <button key={x.id} disabled={!canEdit&&!onPreview} onClick={()=>onPreview?onPreview(x):onEdit(x)} onDoubleClick={onPreview&&canEdit?()=>onEdit(x):undefined} aria-pressed={onPreview?previewId===x.id:undefined} title={x.time+" "+x.title} className={"week-item "+kind[x.type].color} style={{top:(mins(x.time)-firstHour*60)*.9,height:Math.max(23,(mins(x.end)-mins(x.time))*.9-2),left:`calc(${lane*width}% + 2px)`,width:`calc(${width}% - 4px)`}}><small>{x.time}</small> <strong>{x.title}</strong>{onPreview&&<small className="week-duration">{durationLabel(x.time,x.end)}</small>}{x.legs?.length&&onPreview?<TravelLegs legs={x.legs} compact/>:null}</button>;
+  return <>
+    <div className="week-controls">
+      <button className="icon-btn" aria-label="往前看旅程日期" aria-controls={calendarId} disabled={scrollEdges.atStart} onClick={()=>moveCalendar(-1)}><ChevronLeft size={19}/></button>
+      <strong>{fmtDay(firstDate)}{firstDate!==lastDate&&" – "+fmtDay(lastDate)}</strong>
+      <button className="icon-btn" aria-label="往後看旅程日期" aria-controls={calendarId} disabled={scrollEdges.atEnd} onClick={()=>moveCalendar(1)}><ChevronRight size={19}/></button>
+    </div>
+    <div className="week-scroll" ref={scrollArea} id={calendarId} role="region" aria-label="旅程行事曆，可橫向捲動檢視日期" tabIndex={0}>
+      <div className="week-grid" ref={grid} style={{"--calendar-days":days.length} as CSSProperties}>
+        <div className="week-head week-time-head" ref={timeHead}>時間</div>
+        {days.map((d,index)=><button key={d} ref={index===0?firstDay:undefined} className={"week-head week-date-head"+(selected===d?" chosen":"")} aria-pressed={selected===d} onClick={()=>onSelect(d)}>週{weekDays[weekDay(d)]} <strong>{fmtDay(d)}</strong></button>)}
+        <div className="week-clock" style={{height}}>{Array.from({length:lastHour-firstHour},(_,i)=><span key={i} style={{top:i*54}}>{String(i+firstHour).padStart(2,"0")}:00</span>)}</div>
+        {days.map(d=>{
+          const list=ordered(items.filter(x=>x.date===d));
+          const lanes: string[]=[];
+          const grouped=list.map(x=>{
+            let lane=lanes.findIndex(end=>end<=x.time);
+            if(lane<0)lane=lanes.length;
+            lanes[lane]=x.end;
+            return {x,lane};
+          });
+          return <div key={d} className={"week-column"+(selected===d?" chosen":"")} style={{height}}>
+            {grouped.map(({x,lane})=>{
+              const width=100/lanes.length;
+              return <button key={x.id} disabled={!canEdit&&!onPreview} onClick={()=>onPreview?onPreview(x):onEdit(x)} onDoubleClick={onPreview&&canEdit?()=>onEdit(x):undefined} aria-pressed={onPreview?previewId===x.id:undefined} title={x.time+" "+x.title} className={"week-item "+kind[x.type].color} style={{top:(mins(x.time)-firstHour*60)*.9,height:Math.max(23,(mins(x.end)-mins(x.time))*.9-2),left:`calc(${lane*width}% + 2px)`,width:`calc(${width}% - 4px)`}}><small>{x.time}</small> <strong>{x.title}</strong>{onPreview&&<small className="week-duration">{durationLabel(x.time,x.end)}</small>}{x.legs?.length&&onPreview?<TravelLegs legs={x.legs} compact/>:null}</button>;
+            })}
+            {canEdit&&<button className="week-add" aria-label={fmtDay(d)+" 新增行程"} onClick={()=>onAdd(d)}><Plus size={13}/></button>}
+          </div>;
         })}
-        {canEdit&&<button className="week-add" aria-label={fmtDay(d)+" 新增行程"} onClick={()=>onAdd(d)}><Plus size={13}/></button>}
-      </div>;
-    })}
-  </div></div>;
+      </div>
+    </div>
+  </>;
 }
 
 export default function Planner({projectId,shared=false,initialRole="owner",initialNickname="",shareSignInUrl}:{
@@ -243,8 +295,6 @@ export default function Planner({projectId,shared=false,initialRole="owner",init
   const count = dayCount(trip.startDate,trip.endDate);
   const dates = Array.from({length:count},(_,i)=>addDays(trip.startDate,i));
   const index = dates.indexOf(date);
-  const monday = addDays(date,-((weekDay(date)+6)%7));
-  const week = Array.from({length:7},(_,i)=>addDays(monday,i));
   const itinerary = useMemo(()=>ordered(trip.items.filter(x=>x.date===date)),[trip.items,date]);
   const complete = trip.checklist.filter(x=>x.done).length;
   const estimate = trip.items.reduce((a,x)=>a+x.cost,0);
@@ -341,11 +391,6 @@ export default function Planner({projectId,shared=false,initialRole="owner",init
     if(edit.kind==="check")void save({...trip,checklist:trip.checklist.filter(x=>x.id!==edit.value?.id)});
   }
 
-  const changeWeek=(step:number)=>{
-    const d=addDays(date,step*7);
-    setDate(d<trip.startDate?trip.startDate:d>trip.endDate?trip.endDate:d);
-  };
-
   if(isProject&&(loadError||revision===null))return <main className="gate"><section className="panel gate-card">
     <h1>{shared?"共用旅程":"旅程專案"}</h1>
     <p role={loadError?"alert":"status"}>{loadError||"讀取旅程中…"}</p>
@@ -409,13 +454,12 @@ export default function Planner({projectId,shared=false,initialRole="owner",init
       <div className={tab==="timeline"?"content-grid":"content-grid wide"}>
       {(tab==="timeline"||tab==="week"||tab==="map")&&<div className="itinerary-area">
         <section className="panel timeline-panel">
-          <header className="panel-head"><div className="head-label"><span className="head-icon gold">{tab==="map"?<Map size={18}/>:<CalendarDays size={18}/>}</span><div><h2>{notebook&&tab!=="map"?"行事曆":tab==="timeline"?"每日行程":tab==="week"?"行程週曆":"地圖與路線"}</h2>{notebook&&tab!=="map"&&<span className="calendar-month">{date.slice(0,4)} 年 {Number(date.slice(5,7))} 月</span>}</div></div>
-            {notebook&&tab!=="map"&&<div className="small-segments calendar-toggle" role="group" aria-label="切換行事曆"><button aria-pressed={tab==="week"} onClick={()=>setTab("week")}>週行事曆</button><button aria-pressed={tab==="timeline"} onClick={()=>setTab("timeline")}>單日時段軸</button></div>}
+          <header className="panel-head"><div className="head-label"><span className="head-icon gold">{tab==="map"?<Map size={18}/>:<CalendarDays size={18}/>}</span><div><h2>{notebook&&tab!=="map"?"行事曆":tab==="timeline"?"每日行程":tab==="week"?"旅程行事曆":"地圖與路線"}</h2>{notebook&&tab==="timeline"&&<span className="calendar-month">{date.slice(0,4)} 年 {Number(date.slice(5,7))} 月</span>}</div></div>
+            {notebook&&tab!=="map"&&<div className="small-segments calendar-toggle" role="group" aria-label="切換行事曆"><button aria-pressed={tab==="week"} onClick={()=>setTab("week")}>全程行事曆</button><button aria-pressed={tab==="timeline"} onClick={()=>setTab("timeline")}>單日時段軸</button></div>}
             {canWrite&&<button className="btn primary" disabled={!canEdit} onClick={()=>open({kind:"activity"})}><Plus size={17}/> 新增行程</button>}
           </header>
           {tab==="week"?<>
-            <div className="week-controls"><button className="icon-btn" aria-label="上一週" disabled={monday<=trip.startDate} onClick={()=>changeWeek(-1)}><ChevronLeft size={19}/></button><strong>{fmtDay(week[0])} – {fmtDay(week[6])}</strong><button className="icon-btn" aria-label="下一週" disabled={week[6]>=trip.endDate} onClick={()=>changeWeek(1)}><ChevronRight size={19}/></button></div>
-            <Week days={week} items={trip.items} selected={date} canEdit={canEdit} onPreview={useWeekPreview?previewActivity:undefined} previewId={mapPreview?.id} onSelect={d=>{if(d>=trip.startDate&&d<=trip.endDate)setDate(d);}} onEdit={x=>open({kind:"activity",value:x})} onAdd={d=>{if(canEdit&&d>=trip.startDate&&d<=trip.endDate)open({kind:"activity",date:d});}}/>
+            <TripCalendar days={dates} items={trip.items} selected={date} canEdit={canEdit} onPreview={useWeekPreview?previewActivity:undefined} previewId={mapPreview?.id} onSelect={setDate} onEdit={x=>open({kind:"activity",value:x})} onAdd={d=>{if(canEdit)open({kind:"activity",date:d});}}/>
             {useWeekPreview&&weekSelection&&<div className="week-selection"><strong>{weekSelection.title}</strong>{editFromMap&&<button className="text-link" onClick={()=>editFromMap(weekSelection)}><Pencil size={13}/> 編輯選取行程</button>}</div>}
           </>:<>
             <div className="date-strip">{dates.map((d,i)=><button className={d===date?"date-card selected":"date-card"} aria-pressed={d===date} key={d} onClick={()=>setDate(d)}>{notebook?<><span>週{weekDays[weekDay(d)]}</span><strong>{Number(d.slice(8))}</strong></>:<><small>DAY {i+1}</small><strong>{fmtDay(d)}</strong><span>週{weekDays[weekDay(d)]}</span></>}</button>)}</div>
